@@ -1,6 +1,8 @@
 import pytest
 
 from repo_agent.agent import Usage
+from repo_agent.backends import TurnUsage
+from repo_agent.config import cost_usd
 from repo_agent.github import GitHubError, IssueRef
 from repo_agent.runner import detect_setup
 from repo_agent.util import slugify, truncate_middle
@@ -32,13 +34,14 @@ def test_slugify():
     assert slugify("Fix: median() of EVEN lists!") == "fix-median-of-even-lists"
 
 
-def test_usage_cost_opus():
-    class U:
-        input_tokens, output_tokens = 1_000_000, 100_000
-        cache_creation_input_tokens, cache_read_input_tokens = 0, 1_000_000
-    u = Usage()
-    u.add(U(), "claude-opus-5-5")
-    assert u.cost_usd == pytest.approx(4.00 + 2.00 + 0.20)
+def test_cost_opus_and_local():
+    u = TurnUsage(input_tokens=1_000_000, output_tokens=100_000, cache_read_tokens=1_000_000)
+    assert cost_usd("claude-opus-5-5", u) == pytest.approx(4.00 + 2.00 + 0.20)
+    assert cost_usd("qwen2.5-coder:3b", u) == 0.0
+    total = Usage()
+    total.add(TurnUsage(input_tokens=5, cost_usd=0.5))
+    total.add(TurnUsage(input_tokens=5, cost_usd=0.25))
+    assert total.input_tokens == 10 and total.cost_usd == 0.75 and total.requests == 2
 
 
 def test_detect_setup(tmp_path):

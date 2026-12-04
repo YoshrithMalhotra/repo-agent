@@ -41,7 +41,9 @@ PR: https://github.com/you/project/pull/13
 | Module | Role |
 |---|---|
 | `agent.py` | The agent loop, written by hand: turn limits, output-truncation recovery, nudges, cost accounting, tracing |
-| `tools.py` | Tool definitions: Anthropic's `bash` and `text_editor` tools plus a strict-schema `submit_fix` |
+| `backends/` | Model providers behind one interface: `anthropic_backend.py` (Claude) and `ollama_backend.py` (local models) |
+| `prompts.py` | System prompts: goal-oriented for Claude, step-by-step for small local models |
+| `tools.py` | Tool definitions for each backend, all running through one executor with the same security checks |
 | `sandbox.py` | Docker isolation; repo code only ever runs here |
 | `editor.py` | Text-editor tool, confined to the workspace (symlink-safe, `.git` off-limits) |
 | `workspace.py` | Host-side git. Repo hooks and fsmonitor are disabled; the token goes through env config, never argv |
@@ -62,16 +64,43 @@ code is arbitrary. The design limits what a compromised agent could do:
   refuses `.git` paths (including through symlinks), and host git runs with hooks and fsmonitor disabled.
 - **Humans stay in the loop.** PRs are opened as drafts, and only with `--open-pr`; the default is a dry run that prints the diff.
 
+## Model backends
+
+The agent loop is backend-agnostic (`backends/`). Each backend keeps its conversation history in its
+provider's native format and gives the loop one normalized step at a time.
+
+| Backend | Default model | Cost | Notes |
+|---|---|---|---|
+| `ollama` (default) | `qwen2.5-coder:3b` | free, local | Built for small models: step-by-step prompt, simple function tools, recovery of tool calls written as text, and context budgeting (old tool output is dropped before Ollama would cut off the prompt's start) |
+| `anthropic` | `claude-opus-5-5` | API pricing | Built-in bash and text-editor tools, adaptive thinking, prompt caching, server-side refusal fallback |
+
+Running both backends on the same benchmark gives you a model comparison to report.
+
 ## Setup
 
-Requirements: Python 3.11+, git, and [Docker Desktop](https://www.docker.com/products/docker-desktop/) (running).
+Requirements: Python 3.11+ and git.
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e '.[dev]'
-export ANTHROPIC_API_KEY=...          # or: ant auth login
-repo-agent build-sandbox              # one-time, ~1 min
 ```
+
+**Docker:** install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and start it.
+On an 8 GB Mac, set **Settings → Resources → Memory** to about 5 GB, since the model and the sandbox share it.
+
+**Free local model (runs in Docker):**
+
+```bash
+docker compose up -d                                        # starts Ollama on localhost:11434
+docker compose exec ollama ollama pull qwen2.5-coder:3b    # ~2 GB, one-time
+repo-agent build-sandbox                                    # one-time, ~1 min
+```
+
+Ollama in Docker on a Mac runs on the CPU only, because Docker can't use the Apple GPU. For several times
+faster generation, install the native [Ollama app](https://ollama.com/download) instead; the agent finds it
+at the same address.
+
+**Claude (optional):** `export ANTHROPIC_API_KEY=...` and pass `--backend anthropic`.
 
 To open PRs, create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) scoped
 to the target repo, with **Contents: read/write**, **Pull requests: read/write** and **Issues: read**,
@@ -90,7 +119,8 @@ repo-agent fix https://github.com/OWNER/REPO/issues/N --test-cmd "pytest -q"
 repo-agent fix https://github.com/OWNER/REPO/issues/N --test-cmd "pytest -q" --open-pr
 ```
 
-Useful flags: `--effort {low,medium,high,xhigh,max}`, `--max-turns`, `--model`, `--setup "<cmd>"`
+Useful flags: `--backend {ollama,anthropic}`, `--model`, `--max-turns`, `--num-ctx` (Ollama context size;
+more uses more RAM), `--effort` (Claude), `--setup "<cmd>"`
 (the default auto-detects `requirements.txt` / `pyproject.toml`), `--image` (a per-repo sandbox image), `--json`.
 
 Tests (no API calls, no Docker): `pytest`

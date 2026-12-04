@@ -59,7 +59,7 @@ def build_image(image: str = DEFAULT_IMAGE) -> None:
 
 class DockerSandbox:
     def __init__(self, workspace: Path, name: str, image: str = DEFAULT_IMAGE,
-                 cpus: str = "2", memory: str = "4g"):
+                 cpus: str = "2", memory: str = "2g"):
         self.workspace = workspace.resolve()
         self.name = name
         self.image = image

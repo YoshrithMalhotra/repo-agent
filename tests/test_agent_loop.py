@@ -1,9 +1,11 @@
-"""Drive the agent loop with a scripted fake client: tests harness logic with no API calls."""
+"""Drive the agent loop through the Anthropic backend with a scripted fake client: no API calls."""
 
 from types import SimpleNamespace as NS
 
-from repo_agent.agent import NUDGE, solve
+from repo_agent.agent import solve
+from repo_agent.backends.anthropic_backend import AnthropicBackend
 from repo_agent.config import AgentConfig
+from repo_agent.prompts import NUDGE
 from repo_agent.tools import ToolOutput
 
 
@@ -47,9 +49,10 @@ class FakeTools:
 SUBMIT = dict(status="fixed", title="Fix median", summary="Sorted input.", verification="pytest: 5 passed")
 
 
-def run(responses, **cfg):
+def run(responses, max_turns=10):
     client, tools = FakeClient(responses), FakeTools()
-    outcome = solve("issue", tools, AgentConfig(**cfg), file_listing="a.py", client=client)
+    backend = AnthropicBackend(AgentConfig(), client=client)
+    outcome = solve("issue", tools, backend, max_turns=max_turns, file_listing="a.py")
     return outcome, client, tools
 
 
@@ -64,6 +67,7 @@ def test_tools_then_submit():
     results = client.requests[1]["messages"][-1]["content"]
     assert [r["tool_use_id"] for r in results] == ["t1", "t2"]
     assert outcome.usage.requests == 2 and outcome.turns == 2
+    assert outcome.usage.cost_usd > 0
 
 
 def test_request_shape():

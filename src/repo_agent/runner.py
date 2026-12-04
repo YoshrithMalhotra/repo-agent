@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import workspace
 from .agent import EventHandler, solve
+from .backends import make_backend
 from .config import DEFAULT_IMAGE, AgentConfig
 from .github import GitHubClient, GitHubError, IssueRef
 from .sandbox import DockerSandbox, ensure_image
@@ -28,6 +29,8 @@ class RunOptions:
     image: str = DEFAULT_IMAGE
     runs_dir: Path = Path("runs")
     test_timeout: int = 900
+    sandbox_memory: str = "2g"
+    sandbox_cpus: str = "2"
 
 
 @dataclass
@@ -72,8 +75,11 @@ def execute(task: str, ws: Path, run_id: str, run_dir: Path, opts: RunOptions,
     setup = detect_setup(ws) if opts.setup_command == AUTO else opts.setup_command
     trace = Trace(run_dir / "trace.jsonl")
     try:
+        backend = make_backend(opts.agent)
+        limits = backend.limits
         ensure_image(opts.image)
-        with DockerSandbox(ws, name=f"repo-agent-{run_id}", image=opts.image) as sandbox:
+        with DockerSandbox(ws, name=f"repo-agent-{run_id}", image=opts.image,
+                           cpus=opts.sandbox_cpus, memory=opts.sandbox_memory) as sandbox:
             emit("status", {"message": f"starting sandbox; setup: {setup or '(none)'}"})
             notes = None
             setup_result = sandbox.start(setup)
@@ -86,9 +92,13 @@ def execute(task: str, ws: Path, run_id: str, run_dir: Path, opts: RunOptions,
                              f"{setup_result.exit_code}. Tail of its output:\n"
                              f"{setup_result.output[-3000:]}")
 
+            tools = ToolExecutor(ws, sandbox, opts.agent.command_timeout, output_head=limits.output_head,
+                                 output_tail=limits.output_tail, editor_chars=limits.editor_chars)
+            emit("status", {"message": f"agent: {backend.name} / {backend.model}"})
             outcome = solve(
-                task, ToolExecutor(ws, sandbox, opts.agent.command_timeout), opts.agent,
-                file_listing=workspace.tracked_files(ws), notes=notes, trace=trace, on_event=emit,
+                task, tools, backend, max_turns=opts.agent.max_turns,
+                file_listing=workspace.tracked_files(ws, limit=limits.file_listing),
+                notes=notes, trace=trace, on_event=emit,
             )
             result.turns = outcome.turns
             result.usage = asdict(outcome.usage)
@@ -184,7 +194,7 @@ Agent's own testing: {result.agent_verification}
 
 | | |
 |---|---|
-| Model | `{opts.agent.model}` (effort `{opts.agent.effort}`) |
+| Model | `{opts.agent.model}` via {opts.agent.backend} |
 | Turns | {result.turns} |
 | Cost | ${result.cost_usd:.2f} |
 | Duration | {result.duration_s:.0f}s |

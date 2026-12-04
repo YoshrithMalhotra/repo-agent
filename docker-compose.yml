@@ -1,0 +1,18 @@
+# Local model server for the `ollama` backend.
+#   docker compose up -d
+#   docker compose exec ollama ollama pull qwen2.5-coder:3b
+services:
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "127.0.0.1:11434:11434"   # localhost only; not exposed to your network
+    volumes:
+      - ollama-models:/root/.ollama   # downloaded models survive restarts
+    environment:
+      OLLAMA_KEEP_ALIVE: "30m"        # keep the model loaded between agent turns
+      OLLAMA_NUM_PARALLEL: "1"        # one request at a time: less memory per loaded model
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    restart: unless-stopped
+
+volumes:
+  ollama-models:

@@ -12,7 +12,8 @@ import json
 import sys
 from pathlib import Path
 
-from .config import DEFAULT_IMAGE, DEFAULT_MODEL, AgentConfig
+from .backends import BACKENDS
+from .config import DEFAULT_CLAUDE_MODEL, DEFAULT_IMAGE, DEFAULT_LOCAL_MODEL, AgentConfig
 from .runner import AUTO, RunOptions, RunResult, fix_issue, run_local
 from .sandbox import build_image
 
@@ -39,8 +40,10 @@ def print_event(kind: str, data: dict) -> None:
         inp = data["input"]
         if data["name"] == "bash":
             desc = f"$ {inp.get('command', '(restart)')}"
-        else:
+        elif data["name"] == "str_replace_based_edit_tool":
             desc = f"{inp.get('command')} {inp.get('path', '')}"
+        else:
+            desc = f"{data['name']} {inp.get('path', '')}"
         print(f"  {BOLD}▶ {_short(desc, 160)}{RESET}")
     elif kind == "tool_result":
         last = data["content"].strip().splitlines()[-1:] or [""]
@@ -70,23 +73,35 @@ def _add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--setup", default=AUTO,
                    help="dependency install command run with network before the agent starts "
                         "(default: auto-detect; pass '' to skip)")
-    p.add_argument("--model", default=DEFAULT_MODEL)
-    p.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
-    p.add_argument("--max-turns", type=int, default=60)
+    p.add_argument("--backend", default="ollama", choices=BACKENDS,
+                   help="ollama = free local model (default); anthropic = Claude API (needs ANTHROPIC_API_KEY)")
+    p.add_argument("--model", help=f"default: {DEFAULT_LOCAL_MODEL} (ollama) / {DEFAULT_CLAUDE_MODEL} (anthropic)")
+    p.add_argument("--max-turns", type=int, default=40)
     p.add_argument("--command-timeout", type=int, default=300, help="seconds per sandbox command")
     p.add_argument("--image", default=DEFAULT_IMAGE, help="sandbox Docker image")
+    p.add_argument("--sandbox-memory", default="2g", help="memory limit for the sandbox container")
     p.add_argument("--runs-dir", type=Path, default=Path("runs"))
     p.add_argument("--json", action="store_true", help="print the result as JSON")
+    claude = p.add_argument_group("anthropic backend")
+    claude.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
+    local = p.add_argument_group("ollama backend")
+    local.add_argument("--num-ctx", type=int, default=16384, help="context window in tokens (more = more RAM)")
+    local.add_argument("--ollama-host", help="default: $OLLAMA_HOST or http://localhost:11434")
+    local.add_argument("--think", action=argparse.BooleanOptionalAction, default=None,
+                       help="turn reasoning on/off for models that support it")
 
 
 def _options(args: argparse.Namespace) -> RunOptions:
+    model = args.model or (DEFAULT_LOCAL_MODEL if args.backend == "ollama" else DEFAULT_CLAUDE_MODEL)
     return RunOptions(
-        agent=AgentConfig(model=args.model, effort=args.effort, max_turns=args.max_turns,
-                          command_timeout=args.command_timeout),
+        agent=AgentConfig(backend=args.backend, model=model, effort=args.effort, max_turns=args.max_turns,
+                          command_timeout=args.command_timeout, num_ctx=args.num_ctx,
+                          ollama_host=args.ollama_host, think=args.think),
         test_command=args.test_cmd,
         setup_command=args.setup or None,
         image=args.image,
         runs_dir=args.runs_dir,
+        sandbox_memory=args.sandbox_memory,
     )
 
 
