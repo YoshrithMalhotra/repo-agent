@@ -37,8 +37,8 @@ def cost_usd(model: str, usage: Any) -> float:
 
 @dataclass
 class AgentConfig:
-    backend: str = "anthropic"  # "anthropic" | "ollama"
-    model: str = DEFAULT_CLAUDE_MODEL
+    backend: str = "ollama"  # "anthropic" | "ollama"
+    model: str = "qwen2.5-coder:3b"
     max_turns: int = 60
     command_timeout: int = 300  # seconds per bash command in the sandbox
     # anthropic
